@@ -1,0 +1,39 @@
+Godot Engine v4.6.3.stable.official.7d41c59c4 - https://godotengine.org
+
+[NetworkManager] Discovery detenido.
+QA OK selector solitario
+[NetworkManager] Discovery detenido.
+[PlayerRegistry] Registrado peer_id=1 nodo=Caballero
+[Joystick] Centro palo calculado dinámicamente: (-26.88, -26.88)
+[SPAWN GATA] Spawned cat. Active cats: 1 / 1
+QA OK primer encuentro
+QA OK variante seleccionada
+QA OK balance base
+[PlayerRegistry] Desregistrado peer_id=1
+[NetworkManager] Discovery detenido.
+QA OK selector solitario
+[NetworkManager] Discovery detenido.
+[PlayerRegistry] Registrado peer_id=1 nodo=Caballero
+[Joystick] Centro palo calculado dinámicamente: (-26.88, -26.88)
+[SPAWN GATA] Spawned cat. Active cats: 1 / 1
+QA OK primer encuentro
+QA OK variante seleccionada
+QA OK balance base
+QA OK aviso previo
+QA OK esquiva lateral sin daño
+QA OK pausa tras fallar
+QA OK un impacto por carga
+QA OK pausa tras acertar
+QA OK guardado de dificultad
+[PlayerRegistry] Desregistrado peer_id=1
+[PlayerRegistry] Registrado peer_id=1 nodo=Caballero
+[Joystick] Centro palo calculado dinámicamente: (-26.88, -26.88)
+¡Carga exitosa! Jugador posicionado en: (630.0, 332.0) | Nivel: 1 | Fuerza: 0 | Salud: 10
+QA OK restauración de dificultad
+[PlayerRegistry] Desregistrado peer_id=1
+[PlayerRegistry] Registrado peer_id=1 nodo=Caballero
+[Joystick] Centro palo calculado dinámicamente: (-26.88, -26.88)
+¡Carga exitosa! Jugador posicionado en: (630.0, 332.0) | Nivel: 1 | Fuerza: 0 | Salud: 10
+QA OK partida antigua usa Normal
+QA TOTAL ERRORES 0
+[PlayerRegistry] Desregistrado peer_id=1

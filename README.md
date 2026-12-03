@@ -53,3 +53,7 @@ Sigue estos pasos en orden para levantar el proyecto en tu máquina local:
   * [`docs/licencias.md`](docs/licencias.md): Declaración de licencias y procedencia de assets externos.
   * [`docs/pruebas.md`](docs/pruebas.md): Matriz de pruebas de estabilidad y casos límite.
   * [`docs/evidencia/entrega-1/`](docs/evidencia/entrega-1/): Evidencia de ejecución verificada por integrante.
+
+## Entrega 2
+
+El [expediente de la entrega](docs/entrega-2.md) reúne las issues, los PR, el tablero y la evidencia. Para probar la mejora, abre la rama `feature/arcade-lancero-veterano` con Godot 4.6.3 y elige **Arcade → Solitario**. Compara el primer encuentro en Normal y Difícil. En Difícil, esquiva lateralmente cuando el lancero marque su trayectoria.
