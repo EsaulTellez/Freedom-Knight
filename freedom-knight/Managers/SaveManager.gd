@@ -5,6 +5,8 @@ var nombre_jugador: String = ""
 var partida_actual: String = ""
 var escribiendo_texto: bool = false
 var dificultad_juego: int = 1 # 0 = Facil, 1 = Medio, 2 = Dificil
+var lanceros_veteranos: bool = false
+var encuentro_inicial_lancero: bool = false
 var modo_juego: String = "Arcade"
 
 func _ready():
@@ -17,6 +19,9 @@ func _ready():
 	cargar_config()
 
 func guardar_datos_con_nombre(nombre_partida: String, datos: Dictionary) -> void:
+	datos["lanceros_veteranos"] = lanceros_veteranos
+	datos["modo_juego"] = modo_juego
+	datos["dificultad_juego"] = dificultad_juego
 	datos["nombre_jugador"] = nombre_jugador
 	datos["nombre_partida"] = nombre_partida
 	partida_actual = nombre_partida # Rastrear como la partida actual
@@ -103,6 +108,11 @@ func cargar_y_posicionar_datos(datos: Dictionary) -> void:
 	if datos.has("nombre_partida"):
 		partida_actual = datos["nombre_partida"]
 	
+	lanceros_veteranos = datos.get("lanceros_veteranos", false) == true
+	encuentro_inicial_lancero = false
+	modo_juego = datos.get("modo_juego", "Arcade")
+	dificultad_juego = clampi(int(datos.get("dificultad_juego", 1)), 0, 2)
+
 	var old_scene = get_tree().current_scene
 	
 	# 1. Cambiamos la escena
