@@ -120,6 +120,33 @@ jobs:
           fi
           grep -Eq 'RESOURCE_CHECK: [0-9]+ scripts/scenes, 0 failures' "$log"
 
+      - name: Play through both solo Arcade entrances
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp tests/arcade_startup.gd "$GODOT_PROJECT/ci_validation/arcade_startup.gd"
+          log="$RUNNER_TEMP/godot-logs/arcade.log"
+          timeout 90s "$GODOT_BIN" --headless --fixed-fps 60 --path "$GODOT_PROJECT" --script res://ci_validation/arcade_startup.gd 2>&1 | tee "$log"
+          grep -q '^ARCADE_OK Normal' "$log"
+          grep -q '^ARCADE_OK Hard' "$log"
+          python3 - "$log" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          log = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8', errors='replace')
+          known = 'ERROR: 1 resources still in use at exit (run with --verbose for details).'
+          shutdown_context = (
+              'WARNING: ObjectDB instances leaked at exit (run with --verbose for details).' in log
+              and 'at: clear (core/io/resource.cpp:810)' in log
+          )
+          errors = [line for line in log.splitlines() if re.search(r'SCRIPT ERROR:|ERROR:|Parse Error:|Compile Error:', line)]
+          unexpected = [line for line in errors if not (shutdown_context and line == known)]
+          if unexpected:
+              print('\n'.join(unexpected))
+              sys.exit(1)
+          PY
+
       - name: Start the main scene
         shell: bash
         run: |

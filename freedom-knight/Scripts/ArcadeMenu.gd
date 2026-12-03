@@ -69,6 +69,7 @@ var _usando_mando_o_teclado: bool           = false
 func _ready() -> void:
 	NetworkManager.cleanup()
 	PlayerRegistry.clear()
+	SaveManager.dificultad_juego = 1
 	SaveManager.lanceros_veteranos = false
 	SaveManager.encuentro_inicial_lancero = false
 	_build_ui()
@@ -163,8 +164,9 @@ func _build_ui() -> void:
 	opciones.add_theme_constant_override("separation", 16)
 	_panel_solitario.add_child(opciones)
 	_add_section_label(opciones, "DIFICULTAD DE ARCADE")
-	_normal = _make_mode_button("Normal", "El lancero mantiene distancia y ataca con su lanza.", COL_ACCENT)
-	var dificil := _make_mode_button("Difícil", "El lancero carga en línea recta. Esquiva hacia un lado.", COL_DANGER)
+	_normal = _make_mode_button("Normal", "Enemigos y jefes con sus patrones clásicos de combate.", COL_ACCENT)
+	var dificil := _make_mode_button("Difícil", "IA veterana en cada enemigo: embestidas sin guía, combos y ráfagas.", COL_DANGER)
+	dificil.name = "Hard"
 	var volver := _make_action_btn("Volver", COL_PANEL)
 	for boton in [_normal, dificil, volver]:
 		opciones.add_child(boton)

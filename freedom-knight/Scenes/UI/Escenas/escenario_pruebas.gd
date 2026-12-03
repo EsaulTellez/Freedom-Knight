@@ -591,7 +591,7 @@ func _mantener_lanceros() -> void:
 func _spawnear_un_lancero(inicial: bool = false) -> void:
 	if not lancero_scene or not PlayerRegistry.any_player_alive() or jefe_activo: return
 	if not inicial and lanceros_vivos >= max_lanceros_simultaneos: return
-	var veterano := SaveManager.lanceros_veteranos and not NetworkManager.is_multiplayer_active()
+	var veterano := SaveManager.es_combate_veterano()
 	var escena := LANCERO_VETERANO if veterano else lancero_scene
 	var nuevo = escena.instantiate()
 	nuevo.name = "Lancero_" + str(Time.get_ticks_msec()) + "_" + str(randi() % 1000)
@@ -699,9 +699,11 @@ func _subir_dificultad() -> void:
 	var muertes_totales = enemigos_derrotados + arqueros_derrotados + lanceros_derrotados + vikingos_derrotados
 
 	# Obtener umbrales adaptativos en base a la cantidad de jugadores en la partida
+	var modo_veterano := SaveManager.es_combate_veterano()
 	var umbral_50 = _get_umbral_adaptativo(50)
-	var umbral_70 = _get_umbral_adaptativo(70)
-	var umbral_15 = _get_umbral_adaptativo(15)
+	var umbral_lancero = _get_umbral_adaptativo(12 if modo_veterano else 50)
+	var umbral_70 = _get_umbral_adaptativo(20 if modo_veterano else 70)
+	var umbral_15 = _get_umbral_adaptativo(5 if modo_veterano else 15)
 
 	# Escalar multiplicador por cantidad de jugadores vivos
 	var alive_players_count = max(1, PlayerRegistry.get_alive_players().size())
@@ -779,8 +781,8 @@ func _subir_dificultad() -> void:
 		max_arqueros_simultaneos = 0
 
 	# ── Lanceros ─────────────────────────────────────────────────
-	if muertes_totales >= umbral_50:
-		max_lanceros_simultaneos = min(2 + alive_players_count, (1 + int(floor((muertes_totales - umbral_50) / 15.0))) * alive_players_count)
+	if muertes_totales >= umbral_lancero:
+		max_lanceros_simultaneos = min(2 + alive_players_count, (1 + int(floor((muertes_totales - umbral_lancero) / 15.0))) * alive_players_count)
 	else:
 		max_lanceros_simultaneos = 0
 
@@ -795,11 +797,15 @@ func _subir_dificultad() -> void:
 	_mantener_vikingos.call_deferred()
 
 	if muertes_totales >= umbral_15 and is_instance_valid(timer_arqueros):
-		if muertes_totales >= umbral_50:
+		if modo_veterano:
+			tiempo_entre_arqueros = max(4.8, 8.5 - floor((muertes_totales - umbral_15) / 6.0))
+		elif muertes_totales >= umbral_50:
 			tiempo_entre_arqueros = max(6.0, 14.0 - floor((muertes_totales - umbral_50) / 8.0))
 		else:
 			tiempo_entre_arqueros = max(6.0, 10.0 - floor((muertes_totales - umbral_15) / 5.0))
 		timer_arqueros.wait_time = tiempo_entre_arqueros
+		if modo_veterano and arqueros_vivos == 0 and timer_arqueros.time_left > tiempo_entre_arqueros:
+			timer_arqueros.start(1.5)
 
 	if is_instance_valid(label_contador_muertes):
 		label_contador_muertes.text = "Enemigos Derrotados: %d\nNivel de Dificultad: %d" % [muertes_totales, oleada_actual]

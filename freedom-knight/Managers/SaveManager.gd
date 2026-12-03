@@ -9,6 +9,10 @@ var lanceros_veteranos: bool = false
 var encuentro_inicial_lancero: bool = false
 var modo_juego: String = "Arcade"
 
+func es_combate_veterano() -> bool:
+	var en_lan := NetworkManager.peer != null and NetworkManager.is_multiplayer_active()
+	return (lanceros_veteranos or dificultad_juego >= 2) and not en_lan
+
 func _ready():
 	var dir = DirAccess.open("user://")
 	if dir == null:
