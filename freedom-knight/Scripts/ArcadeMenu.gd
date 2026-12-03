@@ -40,6 +40,8 @@ var _discovery_active    : bool             = false
 var _connecting          : bool             = false
 var _transitioning       : bool             = false
 
+var _panel_solitario: Control
+var _normal: Button
 var _panel_diff          : Control          = null
 var _panel_main          : Control          = null
 var _diff_knight_tex     : TextureRect      = null
@@ -67,6 +69,9 @@ var _usando_mando_o_teclado: bool           = false
 func _ready() -> void:
 	NetworkManager.cleanup()
 	PlayerRegistry.clear()
+	SaveManager.dificultad_juego = 1
+	SaveManager.lanceros_veteranos = false
+	SaveManager.encuentro_inicial_lancero = false
 	_build_ui()
 
 func _exit_tree() -> void:
@@ -153,11 +158,33 @@ func _build_ui() -> void:
 	panel_inner.add_child(_btn_back)
 	_connect_focus_feedback(_btn_back)
 
+	_panel_solitario = _make_glass_panel(Vector2(450, 0))
+	panels_hbox.add_child(_panel_solitario)
+	var opciones := VBoxContainer.new()
+	opciones.add_theme_constant_override("separation", 16)
+	_panel_solitario.add_child(opciones)
+	_add_section_label(opciones, "DIFICULTAD DE ARCADE")
+	_normal = _make_mode_button("Normal", "Enemigos y jefes con sus patrones clásicos de combate.", COL_ACCENT)
+	var dificil := _make_mode_button("Difícil", "IA veterana en cada enemigo: embestidas sin guía, combos y ráfagas.", COL_DANGER)
+	dificil.name = "Hard"
+	var volver := _make_action_btn("Volver", COL_PANEL)
+	for boton in [_normal, dificil, volver]:
+		opciones.add_child(boton)
+		_connect_focus_feedback(boton)
+	_normal.pressed.connect(_iniciar_arcade.bind(false))
+	dificil.pressed.connect(_iniciar_arcade.bind(true))
+	volver.pressed.connect(func():
+		_panel_solitario.hide()
+		_panel_main.show()
+		_btn_solo.grab_focus()
+	)
+	_panel_solitario.hide()
+
 	# Multiplayer sub-panel (hidden initially)
 	_panel_mp = _build_multiplayer_panel()
 	_panel_mp.visible = false
 	panels_hbox.add_child(_panel_mp)
-	
+
 	# Difficulty sub-panel (hidden initially)
 	_panel_diff = _build_difficulty_panel()
 	_panel_diff.visible = false
@@ -432,7 +459,7 @@ func _make_inv_btn(left: float, right: float, top: float, bottom: float) -> Butt
 	b.offset_right = 0
 	b.offset_top = 0
 	b.offset_bottom = 0
-	
+
 	# Cursor de click
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_diff_knight_tex.add_child(b)
@@ -543,8 +570,18 @@ func _make_host_entry(ip: String, info: Dictionary) -> Control:
 # ─────────────────────────────────────────────────────────────
 func _on_solo_pressed() -> void:
 	if _transitioning: return
+	_panel_main.hide()
+	_panel_mp.hide()
+	_panel_solitario.show()
+	_normal.grab_focus()
+
+func _iniciar_arcade(veteranos: bool) -> void:
+	if _transitioning: return
 	SaveManager.modo_juego = "Arcade"
-	_show_diff_panel()
+	SaveManager.dificultad_juego = 1
+	SaveManager.lanceros_veteranos = veteranos
+	SaveManager.encuentro_inicial_lancero = true
+	_iniciar_partida_solitario()
 
 func _on_boss_rush_pressed() -> void:
 	if _transitioning: return
@@ -554,10 +591,10 @@ func _on_boss_rush_pressed() -> void:
 func _show_diff_panel() -> void:
 	if _panel_mp and _panel_mp.visible:
 		_panel_mp.visible = false
-		
+
 	if _panel_main:
 		_panel_main.visible = false
-		
+
 	_panel_diff.visible = false
 	_panel_diff.modulate.a = 0.0
 	_panel_diff.visible = true
@@ -723,8 +760,10 @@ func _dar_foco_inicial() -> void:
 	var focused = get_viewport().gui_get_focus_owner()
 	if focused and focused.visible and focused.is_inside_tree():
 		return
-		
-	if _panel_mp and _panel_mp.visible:
+
+	if _panel_solitario.visible:
+		_normal.grab_focus()
+	elif _panel_mp and _panel_mp.visible:
 		if _start_btn and _start_btn.visible:
 			_start_btn.grab_focus()
 		elif _btn_host:
@@ -735,18 +774,18 @@ func _dar_foco_inicial() -> void:
 
 func _input(event: InputEvent) -> void:
 	if _transitioning: return
-	
+
 	if event is InputEventMouseMotion or event is InputEventMouseButton or event is InputEventScreenTouch:
 		if _usando_mando_o_teclado:
 			_usando_mando_o_teclado = false
 			var focused = get_viewport().gui_get_focus_owner()
 			if focused:
 				focused.release_focus()
-				
+
 	elif event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion:
 		if event is InputEventJoypadMotion and abs(event.axis_value) < 0.2:
 			return
-			
+
 		if not _usando_mando_o_teclado:
 			_usando_mando_o_teclado = true
 			_dar_foco_inicial()

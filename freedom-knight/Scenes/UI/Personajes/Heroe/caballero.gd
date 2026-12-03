@@ -2,7 +2,7 @@
 ##  caballero.gd  — Freedom Knight
 ##  Jugador principal (local).
 ##  En solitario: funciona exactamente igual que antes.
-##  En multijugador: 
+##  En multijugador:
 ##    - Host: controla su caballero, sincroniza posición, aplica daño
 ##    - Cliente: envía input al host, interpola su propia posición
 ##  REGLA DE ORO: solo el HOST aplica daño y lógica de combate.
@@ -11,6 +11,7 @@ extends CharacterBody2D
 
 signal nivel_subido
 signal inventario_actualizado
+signal vidas_actualizadas(actuales: int, maximas: int)
 
 const ANIM_IDLE   = "idle"
 const ANIM_MOVE   = "move"
@@ -35,6 +36,10 @@ const CATALOGO_EQUIPO := {
 
 @export_group("Combate")
 @export var vida_maxima  : int = 10
+@export_range(1, 99) var vidas_maximas: int = 3
+var vidas_actuales: int = 3
+var _pantalla_muerte: CanvasLayer
+var _invulnerable: bool = false
 @export var poder_ataque : int = 2
 @export var fuerza       : int = 0
 var dano_base    : int   = 2
@@ -113,6 +118,8 @@ func _ready() -> void:
 	set_collision_mask_value(1, true)
 
 	salud_actual = vida_maxima
+	vidas_maximas = clampi(vidas_maximas, 1, 99)
+	vidas_actuales = vidas_maximas
 	_recalcular_estadisticas_equipo()
 
 	# HitboxEspada
@@ -130,6 +137,8 @@ func _ready() -> void:
 	actualizar_ui_corazones()
 
 func _exit_tree() -> void:
+	if is_instance_valid(_pantalla_muerte):
+		_pantalla_muerte.queue_free()
 	PlayerRegistry.unregister(my_peer_id)
 
 func _setup_labels() -> void:
@@ -171,10 +180,10 @@ func _physics_process(delta: float) -> void:
 		is_paused = true
 		velocity = Vector2.ZERO
 		_update_animations(Vector2.ZERO)
-		
+
 	if is_instance_valid(label_nombre): label_nombre.visible = not is_paused
 	if is_instance_valid(label_nivel): label_nivel.visible = not is_paused
-	
+
 	if is_paused:
 		_reiniciar_sprint()
 		return
@@ -217,24 +226,24 @@ func _physics_process(delta: float) -> void:
 		_reiniciar_sprint()
 	else:
 		var se_esta_moviendo = direction.length() > 0.2
-		
+
 		if estaba_moviendose and not se_esta_moviendo:
 			is_sprinting = false
 			tiempo_ultimo_toque = Time.get_ticks_msec()
-			
+
 		elif not estaba_moviendose and se_esta_moviendo:
 			var tiempo_actual = Time.get_ticks_msec()
 			if (tiempo_actual - tiempo_ultimo_toque) <= ventana_doble_toque_ms:
 				is_sprinting = true
-				
+
 		estaba_moviendose = se_esta_moviendo
-		
+
 		var velocidad_final = speed
 		if is_speed_boost_active:
 			velocidad_final *= multiplicador_pocion_azul
 		elif is_sprinting:
 			velocidad_final *= multiplicador_sprint
-			
+
 		velocity = direction * velocidad_final
 
 	move_and_slide()
@@ -424,7 +433,7 @@ func get_guard_energy() -> float:
 #  instancia del jugador. El cliente no calcula daño.
 # ─────────────────────────────────────────────────────────────
 func recibir_dano(cantidad: int) -> void:
-	if is_dead: return
+	if is_dead or _invulnerable: return
 	if is_guarding:
 		print("¡ATAQUE BLOQUEADO POR EL ESCUDO!")
 		return
@@ -458,12 +467,19 @@ func _rpc_notify_damage() -> void:
 	actualizar_ui_corazones()
 
 # ─────────────────────────────────────────────────────────────
-#  DEATH
+#  DEATH & LIVES SYSTEM
 # ─────────────────────────────────────────────────────────────
 func _morir() -> void:
 	if is_dead: return
 	is_dead = true
-	print("[Caballero] Caído. Peer: %d" % my_peer_id)
+	var muerte_en_red = NetworkManager.is_multiplayer_active()
+	if not muerte_en_red:
+		vidas_actuales = maxi(0, vidas_actuales - 1)
+		vidas_actualizadas.emit(vidas_actuales, vidas_maximas)
+	is_attacking = false
+	is_guarding = false
+	_reiniciar_sprint()
+	print("[Caballero] Caído. Vidas restantes: %d. Peer: %d" % [vidas_actuales, my_peer_id])
 
 	velocity = Vector2.ZERO
 	set_collision_layer_value(2, false)
@@ -474,7 +490,7 @@ func _morir() -> void:
 	if sprite and sprite.sprite_frames:
 		sprite.sprite_frames.set_animation_loop(ANIM_DEATH, false)
 		sprite.play(ANIM_DEATH)
-		
+
 		# Dejarlo como fantasma transparente para que pueda seguir siendo espectador visible
 		var t = create_tween()
 		t.tween_property(sprite, "modulate:a", 0.4, 1.0)
@@ -491,13 +507,59 @@ func _morir() -> void:
 
 	# Estadísticas de muertes
 	var muertes = _get_kill_count()
-	_show_death_ui(muertes)
+	_show_death_ui(muertes, vidas_actuales)
 
 	await sprite.animation_finished
-	await get_tree().create_timer(4.0).timeout
-
-	if not NetworkManager.is_multiplayer_active():
+	if muerte_en_red:
+		return
+	if vidas_actuales > 0:
+		await get_tree().create_timer(2.5, false).timeout
+		_respawn()
+	else:
+		await get_tree().create_timer(4.0, false).timeout
 		get_tree().change_scene_to_file("res://Scenes/UI/MainMenu.tscn")
+
+func _respawn() -> void:
+	if NetworkManager.is_multiplayer_active() or not is_dead or vidas_actuales <= 0:
+		return
+	if is_instance_valid(_pantalla_muerte):
+		_pantalla_muerte.queue_free()
+	salud_actual = vida_maxima
+	guard_energy = GUARD_MAX
+	is_attacking = false
+	is_guarding = false
+	_reiniciar_sprint()
+	velocity = Vector2.ZERO
+	var escenario = get_tree().current_scene
+	if escenario and escenario.has_method("get_current_spawn_shape"):
+		var zona = escenario.get_current_spawn_shape()
+		if is_instance_valid(zona):
+			global_position = zona.global_position
+	sprite.modulate = Color.WHITE
+	sprite.play(ANIM_IDLE)
+	set_collision_layer_value(2, true)
+	set_collision_mask_value(1, true)
+	hitbox.set_deferred("monitoring", false)
+	hitbox.set_deferred("monitorable", false)
+	is_dead = false
+	_invulnerable = true
+	var proteccion = Timer.new()
+	proteccion.one_shot = true
+	add_child(proteccion)
+	proteccion.timeout.connect(func():
+		_invulnerable = false
+		proteccion.queue_free()
+	)
+	proteccion.start(1.5)
+	actualizar_ui_corazones()
+	if escenario and escenario.has_method("reanudar_tras_reaparicion"):
+		escenario.reanudar_tras_reaparicion()
+	print("[Caballero] Respawn completado. Salud restaurada: %d" % salud_actual)
+
+func restaurar_vidas(datos: Dictionary) -> void:
+	vidas_maximas = clampi(int(datos.get("vidas_maximas", vidas_maximas)), 1, 99)
+	vidas_actuales = clampi(int(datos.get("vidas_actuales", vidas_maximas)), 0, vidas_maximas)
+	vidas_actualizadas.emit(vidas_actuales, vidas_maximas)
 
 func _get_kill_count() -> int:
 	var escenario = get_tree().current_scene
@@ -508,11 +570,17 @@ func _get_kill_count() -> int:
 		total += escenario.arqueros_derrotados
 	if "lanceros_derrotados" in escenario:
 		total += escenario.lanceros_derrotados
+	if "vikingos_derrotados" in escenario:
+		total += escenario.vikingos_derrotados
 	return total
 
-func _show_death_ui(muertes: int) -> void:
+func _show_death_ui(muertes: int, vidas_restantes: int = 0) -> void:
 	var escenario = get_tree().current_scene
+	if is_instance_valid(_pantalla_muerte):
+		_pantalla_muerte.queue_free()
 	var canvas = CanvasLayer.new()
+	_pantalla_muerte = canvas
+	canvas.name = "PantallaMuerte"
 	canvas.layer = 100
 	escenario.add_child(canvas)
 
@@ -527,12 +595,16 @@ func _show_death_ui(muertes: int) -> void:
 		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 		canvas.add_child(bg)
 		var tween_bg = create_tween()
-		tween_bg.tween_property(bg, "color:a", 0.7, 1.0)
-		text_muerte.text = "¡HAS CAÍDO!\nDerrotaste a %d enemigos." % muertes
+		tween_bg.tween_property(bg, "color:a", 0.75, 1.0)
+		if vidas_restantes > 0:
+			text_muerte.text = "¡HAS CAÍDO!\nTe quedan %d vida(s).\nReapareciendo..." % vidas_restantes
+		else:
+			var puntaje = escenario.score_actual if (escenario and "score_actual" in escenario) else 0
+			text_muerte.text = "💀 GAME OVER 💀\nSin vidas restantes.\nPuntaje Final: %d  |  Récord: %d\nEnemigos derrotados: %d\nVolviendo al menú principal..." % [puntaje, SaveManager.high_score, muertes]
 		text_muerte.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
-	text_muerte.add_theme_font_size_override("font_size", 24)
-	text_muerte.add_theme_color_override("font_color", Color.RED)
+	text_muerte.add_theme_font_size_override("font_size", 26)
+	text_muerte.add_theme_color_override("font_color", Color.RED if vidas_restantes <= 0 else Color.ORANGE)
 	text_muerte.add_theme_color_override("font_outline_color", Color.BLACK)
 	text_muerte.add_theme_constant_override("outline_size", 6)
 	text_muerte.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -589,7 +661,7 @@ func actualizar_ui_corazones() -> void:
 # ─────────────────────────────────────────────────────────────
 func _on_hitbox_espada_body_entered(body: Node2D) -> void:
 	if body == self: return
-	
+
 	# Fuego amigo: sólo dañar enemigos o mascotas no adoptadas
 	var es_gata_no_adoptada = body.is_in_group("mascotas") and body.get("state") != 1 # State.ADOPTED is 1
 	var es_saco = body.name.begins_with("SacoBoxeo")
@@ -630,12 +702,12 @@ func _send_state_sync() -> void:
 func _rpc_client_input(pos: Vector2, vel: Vector2, anim: String, flip: bool, salud: int, nivel_val: int) -> void:
 	if not NetworkManager.is_server(): return
 	var sender = multiplayer.get_remote_sender_id()
-	
+
 	# El host actualiza la representación local del jugador cliente
 	var remote_node = PlayerRegistry.get_player(sender)
 	if remote_node and remote_node.has_method("sync_state"):
 		remote_node.sync_state(pos, vel, anim, flip, salud, nivel_val)
-		
+
 	# Retransmitir la posición de este cliente a todos los demás clientes listos
 	var escenario = get_tree().current_scene
 	if escenario and escenario.has_method("rpc_sync_player"):
@@ -677,21 +749,21 @@ func rpc_apply_heal(nueva_salud: int) -> void:
 func rpc_request_damage_enemy(enemy_path: NodePath) -> void:
 	if not NetworkManager.is_server(): return
 	var sender_id = multiplayer.get_remote_sender_id()
-	
+
 	var enemy = get_node_or_null(enemy_path)
 	if not enemy or not is_instance_valid(enemy): return
-	
+
 	var is_dead_state = enemy.get("is_dead") or enemy.get("state") == 2 # State.DEAD is 2
 	if is_dead_state: return
-	
+
 	# Verificar distancia y poder de ataque del cliente
 	var client_node = PlayerRegistry.get_player(sender_id)
 	if not client_node or not is_instance_valid(client_node): return
-	
+
 	var max_dist = 180.0
 	if enemy.is_in_group("jefe"):
 		max_dist = 350.0 # El jefe final tiene un radio de colisión gigante
-		
+
 	var dist = client_node.global_position.distance_to(enemy.global_position)
 	if dist <= max_dist:
 		if enemy.has_method("recibir_dano"):

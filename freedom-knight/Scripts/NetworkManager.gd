@@ -154,7 +154,7 @@ func _parse_broadcast_packet(packet: String, sender_ip: String) -> void:
 	var parts    = data_str.split("|")
 	if parts.size() < 4:
 		return
-	
+
 	var gamertag     = parts[0]
 	var player_count = int(parts[1])
 	var max_players  = int(parts[2])
@@ -300,7 +300,7 @@ func rpc_start_game() -> void:
 func rpc_set_player_alive(peer_id: int, alive: bool) -> void:
 	if players.has(peer_id):
 		players[peer_id]["alive"] = alive
-		
+
 	if multiplayer.is_server() and not alive:
 		if not any_player_alive():
 			_trigger_game_over()
@@ -399,7 +399,7 @@ func get_gamertag(peer_id: int) -> String:
 	return "Desconocido"
 
 func is_multiplayer_active() -> bool:
-	return multiplayer.has_multiplayer_peer() and multiplayer.multiplayer_peer != null
+	return peer != null and multiplayer.has_multiplayer_peer() and multiplayer.multiplayer_peer != null
 
 func any_player_alive() -> bool:
 	for pid in players:

@@ -5,7 +5,13 @@ var nombre_jugador: String = ""
 var partida_actual: String = ""
 var escribiendo_texto: bool = false
 var dificultad_juego: int = 1 # 0 = Facil, 1 = Medio, 2 = Dificil
+var lanceros_veteranos: bool = false
+var encuentro_inicial_lancero: bool = false
 var modo_juego: String = "Arcade"
+var high_score: int = 0
+
+func es_combate_veterano() -> bool:
+	return (lanceros_veteranos or dificultad_juego >= 2) and not NetworkManager.is_multiplayer_active()
 
 func _ready():
 	var dir = DirAccess.open("user://")
@@ -17,25 +23,28 @@ func _ready():
 	cargar_config()
 
 func guardar_datos_con_nombre(nombre_partida: String, datos: Dictionary) -> void:
+	datos["lanceros_veteranos"] = lanceros_veteranos
+	datos["modo_juego"] = modo_juego
+	datos["dificultad_juego"] = dificultad_juego
 	datos["nombre_jugador"] = nombre_jugador
 	datos["nombre_partida"] = nombre_partida
 	partida_actual = nombre_partida # Rastrear como la partida actual
 	datos["fecha"] = Time.get_datetime_string_from_system(false, true)
-	
+
 	var modo = "Historia"
 	if "pruebas" in String(datos.get("escena", "")).to_lower():
 		modo = "Pruebas"
 	datos["modo"] = modo
-	
+
 	# Reemplazar espacios para el nombre de archivo
 	var safe_name = nombre_partida.validate_filename()
 	var path = SAVE_DIR + safe_name + ".save"
-	
+
 	var file = FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		push_error("No se pudo abrir archivo de guardado.")
 		return
-	
+
 	file.store_string(JSON.stringify(datos))
 	file.close()
 
@@ -52,7 +61,7 @@ func obtener_lista_partidas() -> Array:
 					datos["archivo"] = SAVE_DIR + file_name
 					partidas.append(datos)
 			file_name = dir.get_next()
-	
+
 	# Ordenar por fecha descendente (más recientes primero)
 	partidas.sort_custom(func(a, b): return a.get("fecha", "") > b.get("fecha", ""))
 	return partidas
@@ -60,18 +69,18 @@ func obtener_lista_partidas() -> Array:
 func cargar_datos_ruta(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
-	
+
 	var file = FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return {}
-	
+
 	var contenido = file.get_as_text()
 	file.close()
-	
+
 	var resultado = JSON.parse_string(contenido)
 	if typeof(resultado) == TYPE_DICTIONARY:
 		return resultado
-	
+
 	return {}
 
 # Función legacy por si se necesita
@@ -93,39 +102,44 @@ func existe_partida() -> bool:
 func borrar_partida(path: String) -> void:
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
-		
+
 func cargar_y_posicionar_datos(datos: Dictionary) -> void:
 	if datos.is_empty():
 		return
-	
+
 	if datos.has("nombre_jugador"):
 		nombre_jugador = datos["nombre_jugador"]
 	if datos.has("nombre_partida"):
 		partida_actual = datos["nombre_partida"]
-	
+
+	lanceros_veteranos = datos.get("lanceros_veteranos", false) == true
+	encuentro_inicial_lancero = false
+	modo_juego = datos.get("modo_juego", "Arcade")
+	dificultad_juego = clampi(int(datos.get("dificultad_juego", 1)), 0, 2)
+
 	var old_scene = get_tree().current_scene
-	
+
 	# 1. Cambiamos la escena
 	get_tree().change_scene_to_file(datos["escena"])
-	
+
 	# 2. Esperamos a que la escena vieja se libere y cargue la nueva
 	while get_tree().current_scene == old_scene or get_tree().current_scene == null:
 		await get_tree().process_frame
-	
+
 	# 3. Esperamos 2 frames para la inicialización (_ready) de los nuevos nodos
 	for i in range(2):
 		await get_tree().process_frame
-	
+
 	# 4. Buscamos y restauramos al jugador
 	# Los grupos tambien contienen la hitbox; usar el jugador registrado.
 	var player = PlayerRegistry.get_local_player()
-		
+
 	if player:
 		if player is CharacterBody2D:
 			player.velocity = Vector2.ZERO
-			
+
 		player.global_position = Vector2(datos["pos_x"], datos["pos_y"])
-		
+
 		# Restaurar nivel y estadísticas
 		if datos.has("nivel") and "nivel" in player:
 			player.nivel = datos["nivel"]
@@ -135,7 +149,9 @@ func cargar_y_posicionar_datos(datos: Dictionary) -> void:
 			player.fuerza = datos["fuerza"]
 		if datos.has("salud_actual") and "salud_actual" in player:
 			player.salud_actual = datos["salud_actual"]
-			
+		if player.has_method("restaurar_vidas"):
+			player.restaurar_vidas(datos)
+
 		# Recalcular estadísticas derivadas del jugador
 		if "velocidad_base" in player and "speed" in player:
 			player.speed = min(600.0, player.velocidad_base + (player.nivel * 5.0))
@@ -145,14 +161,14 @@ func cargar_y_posicionar_datos(datos: Dictionary) -> void:
 			player.restaurar_estado_equipo(datos.get("inventario_equipo", {}))
 		elif "dano_base" in player and "poder_ataque" in player:
 			player.poder_ataque = player.dano_base + floor(player.fuerza / 3.0) + floor(player.nivel / 2.0)
-			
+
 		# Forzar refresco visual de nivel y vida
 		if player.has_method("_actualizar_ui_nivel"):
 			player._actualizar_ui_nivel()
 		if player.has_method("actualizar_ui_corazones"):
 			player.actualizar_ui_corazones()
-			
-		print("¡Carga exitosa! Jugador posicionado en: ", player.global_position, 
+
+		print("¡Carga exitosa! Jugador posicionado en: ", player.global_position,
 			" | Nivel: ", player.nivel, " | Fuerza: ", player.fuerza, " | Salud: ", player.salud_actual)
 	else:
 		print("Error: No se encontró al jugador en los grupos 'Jugador'/'jugador'")
@@ -174,6 +190,8 @@ func cargar_y_posicionar_datos(datos: Dictionary) -> void:
 			escenario.dragon_spawned = datos["dragon_spawned"]
 		if datos.has("guardian_spawned") and "guardian_spawned" in escenario:
 			escenario.guardian_spawned = datos["guardian_spawned"]
+		if datos.has("score_actual") and escenario.has_method("restaurar_score"):
+			escenario.restaurar_score(int(datos["score_actual"]))
 
 		# Cargar el mapa correcto si el índice es mayor a 0
 		if datos.has("indice_mapa_actual") and "indice_mapa_actual" in escenario:
@@ -197,7 +215,7 @@ func cargar_y_posicionar_datos(datos: Dictionary) -> void:
 		if datos.has("oleada_actual") and "oleada_actual" in escenario:
 			# Restamos 1 porque _subir_dificultad() incrementa la oleada en 1
 			escenario.oleada_actual = datos["oleada_actual"] - 1
-			
+
 		# Sincronizar la UI de muertes y recalcular parámetros de spawn enemigos
 		if escenario.has_method("_subir_dificultad"):
 			escenario._subir_dificultad()
@@ -208,7 +226,7 @@ func cargar_y_posicionar_datos(datos: Dictionary) -> void:
 			for m in get_tree().get_nodes_in_group("mascotas"):
 				if is_instance_valid(m):
 					m.queue_free()
-			
+
 			var gata_scene = load("res://Scenes/UI/Personajes/Gata/gata.tscn")
 			if gata_scene:
 				for cat_data in datos["gatos"]:
@@ -224,9 +242,9 @@ func cargar_y_posicionar_datos(datos: Dictionary) -> void:
 						cat_instance.max_health = cat_data["max_health"]
 					if cat_data.has("enemies_killed_since_heal"):
 						cat_instance.enemies_killed_since_heal = cat_data["enemies_killed_since_heal"]
-					
+
 					escenario.add_child(cat_instance, true)
-					
+
 					# Si está adoptado, configurar referencia del dueño y actualizar label
 					if cat_instance.state == 1: # State.ADOPTED is 1
 						cat_instance.player = PlayerRegistry.get_player(cat_instance.target_peer_id)
@@ -236,7 +254,7 @@ func cargar_y_posicionar_datos(datos: Dictionary) -> void:
 						else:
 							gamertag = SaveManager.nombre_jugador
 						if gamertag == "": gamertag = "Caballero"
-						
+
 						var lbl_interact = cat_instance.get_node_or_null("LabelInteract")
 						if lbl_interact:
 							lbl_interact.text = "Gato de %s" % gamertag
@@ -249,7 +267,10 @@ func cargar_y_posicionar() -> void:
 
 # --- PERSISTENCIA DE CONFIGURACIÓN ---
 func guardar_config() -> void:
-	var config = {"nombre_jugador": nombre_jugador}
+	var config = {
+		"nombre_jugador": nombre_jugador,
+		"high_score": high_score
+	}
 	var file = FileAccess.open("user://config.json", FileAccess.WRITE)
 	if file:
 		file.store_string(JSON.stringify(config))
@@ -265,3 +286,12 @@ func cargar_config() -> void:
 			if typeof(config) == TYPE_DICTIONARY:
 				if config.has("nombre_jugador"):
 					nombre_jugador = config["nombre_jugador"]
+				if config.has("high_score"):
+					high_score = maxi(0, int(config["high_score"]))
+
+func actualizar_high_score(nuevo_score: int) -> bool:
+	if nuevo_score > high_score:
+		high_score = nuevo_score
+		guardar_config()
+		return true
+	return false

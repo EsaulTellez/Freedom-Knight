@@ -145,7 +145,7 @@ func _input(event: InputEvent) -> void:
 	_procesar_joystick(event)
 	if event.is_action_pressed("menu"):
 		_on_menu_pressed()
-		
+
 	if menu_pausa and menu_pausa.visible:
 		if event is InputEventMouseMotion or event is InputEventMouseButton or event is InputEventScreenTouch:
 			if _usando_mando_o_teclado_pausa:
@@ -258,10 +258,10 @@ func _toggle_hud(visible_state: bool) -> void:
 
 	# Ocultar también el contador de estadísticas del escenario si existe
 	var escenario = get_tree().current_scene
-	if escenario and "label_contador_muertes" in escenario:
-		var lbl = escenario.label_contador_muertes
-		if is_instance_valid(lbl):
-			lbl.visible = visible_state
+	if escenario:
+		for prop in ["label_contador_muertes", "label_score", "label_vidas_restantes"]:
+			if prop in escenario and is_instance_valid(escenario.get(prop)):
+				escenario.get(prop).visible = visible_state
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:

@@ -14,6 +14,7 @@ extends Node2D
 var enemigo_scene   : PackedScene = preload("res://Scenes/UI/Personajes/Villanos/CaballeroMalo/caballero_malo.tscn")
 var arquero_scene   : PackedScene = preload("res://Scenes/UI/Personajes/Villanos/Arquero/Arquero.tscn")
 var lancero_scene   : PackedScene = preload("res://Scenes/UI/Personajes/Villanos/Lancero/lancero.tscn")
+const LANCERO_VETERANO := preload("res://Scenes/UI/Personajes/Villanos/Lancero/lancero_veterano.tscn")
 var vikingo_scene   : PackedScene = preload("res://Scenes/UI/Personajes/Villanos/Vikingo/vikingo.tscn")
 var pocion_scene    : PackedScene = preload("res://Scenes/UI/PocionesHechizos/PocionDeVida.tscn")
 var pocion_velocidad_scene : PackedScene = preload("res://Scenes/UI/PocionesHechizos/PocionDeVelocidad.tscn")
@@ -82,6 +83,9 @@ const SYNC_RATE_REMOTE: float = 0.05  # 20Hz para jugadores remotos
 #  UI
 # ─────────────────────────────────────────────────────────────
 var label_contador_muertes : Label
+var label_score            : Label
+var label_vidas_restantes  : Label
+var score_actual           : int   = 0
 var max_pociones_en_escena : int   = 3
 var intervalo_pocion_min   : float = 12.0
 var intervalo_pocion_max   : float = 22.0
@@ -109,6 +113,8 @@ var _remote_players_container: Node2D = null
 #  READY
 # ─────────────────────────────────────────────────────────────
 func _ready() -> void:
+	var encuentro_inicial := SaveManager.encuentro_inicial_lancero
+	SaveManager.encuentro_inicial_lancero = false
 	es_boss_rush = (SaveManager.modo_juego == "BossRush")
 	y_sort_enabled = true
 	_calcular_limites()
@@ -119,7 +125,7 @@ func _ready() -> void:
 	# Spawnar jugadores remotos si hay red
 	if NetworkManager.is_multiplayer_active():
 		_setup_multiplayer()
-	
+
 	# Crear UI
 	_crear_ui_contador()
 
@@ -129,7 +135,7 @@ func _ready() -> void:
 	# Solo el HOST corre la lógica del juego
 	if _should_run_host_logic():
 		_iniciar_timer_pociones()
-		
+
 		if es_boss_rush:
 			for n in get_tree().get_nodes_in_group("enemigos"):
 				n.queue_free()
@@ -153,13 +159,25 @@ func _ready() -> void:
 				n.queue_free()
 
 			await get_tree().create_timer(1.5).timeout
-			_mantener_caballeros()
+			if encuentro_inicial:
+				_spawnear_un_lancero(true)
+			else:
+				_mantener_caballeros()
 			_spawnear_gatas_iniciales()
 
 func _should_run_host_logic() -> bool:
 	# Solitario: siempre corre lógica
 	# Multijugador: solo el host
 	return not NetworkManager.is_multiplayer_active() or NetworkManager.is_server()
+
+func reanudar_tras_reaparicion() -> void:
+	if not _should_run_host_logic(): return
+	if es_boss_rush:
+		_mantener_jefes.call_deferred()
+	else:
+		_mantener_caballeros.call_deferred()
+		_mantener_lanceros.call_deferred()
+		_mantener_vikingos.call_deferred()
 
 func _setup_local_player() -> void:
 	# El caballero mantiene su nombre "Caballero" en la escena.
@@ -196,7 +214,7 @@ func _setup_multiplayer() -> void:
 	spawner.name = "MultiplayerSpawner"
 	add_child(spawner)
 	spawner.spawn_path = get_path() # EscenarioPruebas (solo hijos directos)
-	
+
 	# Registramos las escenas que el Host spawnea dinámicamente
 	spawner.add_spawnable_scene("res://Scenes/UI/Personajes/Villanos/CaballeroMalo/caballero_malo.tscn")
 	spawner.add_spawnable_scene("res://Scenes/UI/Personajes/Villanos/Arquero/Arquero.tscn")
@@ -241,7 +259,7 @@ func _broadcast_local_state() -> void:
 	var anim: String = str(player.sprite.animation) if player.sprite else "idle"
 	var flip: bool   = player.sprite.flip_h          if player.sprite else false
 	var my_id = NetworkManager.get_my_peer_id()
-	
+
 	# Sincronizar el Caballero local a través de rpc_id a todos los clientes listos
 	for pid in NetworkManager.players:
 		if pid != my_id:
@@ -316,12 +334,12 @@ func _on_remote_player_left(peer_id: int) -> void:
 	var node = PlayerRegistry.get_player(peer_id)
 	if is_instance_valid(node):
 		node.queue_free()
-	
+
 	# Eliminar el gato asociado al peer que salió (evitar gatos huérfanos)
 	for m in get_tree().get_nodes_in_group("mascotas"):
 		if is_instance_valid(m) and m.get("target_peer_id") == peer_id:
 			m.queue_free()
-			
+
 	print("[Escenario] Jugador remoto %d salió." % peer_id)
 
 func _spawn_remote_player(peer_id: int, gamertag: String) -> void:
@@ -372,37 +390,37 @@ func _obtener_limites_zona(shape_node: CollisionShape2D) -> Dictionary:
 func _actualizar_paredes_fisicas(lims: Dictionary) -> void:
 	var limites_node = get_node_or_null("LimitesMapa")
 	if not limites_node: return
-	
+
 	var wall_izq = limites_node.get_node_or_null("izquierda")
 	var wall_der = limites_node.get_node_or_null("derecha")
 	var wall_arr = limites_node.get_node_or_null("arriba")
 	var wall_aba = limites_node.get_node_or_null("abajo")
-	
+
 	var thickness = 200.0
 	var height = (lims["aba"] - lims["arr"]) + thickness * 2
 	var width = (lims["der"] - lims["izq"]) + thickness * 2
-	
+
 	if wall_izq and wall_izq.shape is RectangleShape2D:
 		var s = wall_izq.shape as RectangleShape2D
 		s.size = Vector2(thickness, height)
 		wall_izq.global_position = Vector2(lims["izq"] - thickness / 2.0, (lims["arr"] + lims["aba"]) / 2.0)
 		wall_izq.shape = null
 		wall_izq.shape = s
-		
+
 	if wall_der and wall_der.shape is RectangleShape2D:
 		var s = wall_der.shape as RectangleShape2D
 		s.size = Vector2(thickness, height)
 		wall_der.global_position = Vector2(lims["der"] + thickness / 2.0, (lims["arr"] + lims["aba"]) / 2.0)
 		wall_der.shape = null
 		wall_der.shape = s
-		
+
 	if wall_arr and wall_arr.shape is RectangleShape2D:
 		var s = wall_arr.shape as RectangleShape2D
 		s.size = Vector2(width, thickness)
 		wall_arr.global_position = Vector2((lims["izq"] + lims["der"]) / 2.0, lims["arr"] - thickness / 2.0)
 		wall_arr.shape = null
 		wall_arr.shape = s
-		
+
 	if wall_aba and wall_aba.shape is RectangleShape2D:
 		var s = wall_aba.shape as RectangleShape2D
 		s.size = Vector2(width, thickness)
@@ -462,6 +480,17 @@ func _crear_ui_contador() -> void:
 	canvas.layer = 2
 	add_child(canvas)
 
+	label_score = Label.new()
+	label_score.name = "PuntajeLabel"
+	label_score.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label_score.add_theme_font_size_override("font_size", 16)
+	label_score.add_theme_color_override("font_color", Color(1.0, 0.85, 0.2))
+	label_score.add_theme_color_override("font_outline_color", Color.BLACK)
+	label_score.add_theme_constant_override("outline_size", 4)
+	label_score.text = "Puntaje: 0  |  Récord: %d" % SaveManager.high_score
+	label_score.position = Vector2(20, 102)
+	canvas.add_child(label_score)
+
 	label_contador_muertes = Label.new()
 	label_contador_muertes.add_theme_font_size_override("font_size", 16)
 	label_contador_muertes.add_theme_color_override("font_color", Color(1.0, 0.4, 0.4))
@@ -474,6 +503,52 @@ func _crear_ui_contador() -> void:
 	label_contador_muertes.position = Vector2(20, 150)
 	canvas.add_child(label_contador_muertes)
 
+	if not NetworkManager.is_multiplayer_active() and is_instance_valid(player):
+		label_vidas_restantes = Label.new()
+		label_vidas_restantes.name = "VidasRestantes"
+		label_vidas_restantes.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label_vidas_restantes.add_theme_font_size_override("font_size", 20)
+		label_vidas_restantes.add_theme_color_override("font_color", Color(1.0, 0.9, 0.5))
+		label_vidas_restantes.add_theme_color_override("font_outline_color", Color.BLACK)
+		label_vidas_restantes.add_theme_constant_override("outline_size", 4)
+		canvas.add_child(label_vidas_restantes)
+		label_vidas_restantes.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+		label_vidas_restantes.offset_left = -280
+		label_vidas_restantes.offset_right = -20
+		label_vidas_restantes.offset_top = 65
+		label_vidas_restantes.offset_bottom = 95
+		label_vidas_restantes.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		if player.has_signal("vidas_actualizadas") and not player.vidas_actualizadas.is_connected(_actualizar_contador_vidas):
+			player.vidas_actualizadas.connect(_actualizar_contador_vidas)
+		_actualizar_contador_vidas(player.vidas_actuales, player.vidas_maximas)
+
+func _actualizar_contador_vidas(actuales: int, maximas: int) -> void:
+	if is_instance_valid(label_vidas_restantes):
+		label_vidas_restantes.text = "Vidas restantes: %d / %d" % [actuales, maximas]
+
+func sumar_puntos(puntos: int) -> void:
+	score_actual += puntos
+	var es_nuevo_record := SaveManager.actualizar_high_score(score_actual)
+	_actualizar_ui_score(es_nuevo_record)
+
+func restaurar_score(puntaje: int) -> void:
+	score_actual = maxi(0, puntaje)
+	SaveManager.actualizar_high_score(score_actual)
+	_actualizar_ui_score(false)
+
+func _actualizar_ui_score(es_nuevo_record: bool = false) -> void:
+	if not is_instance_valid(label_score):
+		return
+	if es_nuevo_record:
+		label_score.text = "★ ¡NUEVO RÉCORD! ★\nPuntaje: %d  |  Récord: %d" % [score_actual, SaveManager.high_score]
+		label_score.add_theme_color_override("font_color", Color(1.0, 0.95, 0.3))
+		var tw = create_tween()
+		tw.tween_property(label_score, "scale", Vector2(1.12, 1.12), 0.14)
+		tw.tween_property(label_score, "scale", Vector2(1.0, 1.0), 0.14)
+	else:
+		label_score.text = "Puntaje: %d  |  Récord: %d" % [score_actual, SaveManager.high_score]
+		label_score.add_theme_color_override("font_color", Color(1.0, 0.85, 0.2))
+
 # ─────────────────────────────────────────────────────────────
 #  ENEMIES — Solo host
 # ─────────────────────────────────────────────────────────────
@@ -481,6 +556,7 @@ func _on_enemigo_murio(_pos) -> void:
 	_soltar_equipo_aleatorio(_pos, false)
 	enemigos_derrotados += 1
 	caballeros_vivos    -= 1
+	sumar_puntos(100)
 	_subir_dificultad()
 	get_tree().call_group("mascotas", "registrar_muerte_enemigo")
 	await get_tree().create_timer(1.0).timeout
@@ -511,6 +587,7 @@ func _on_vikingo_murio(_pos) -> void:
 	_soltar_equipo_aleatorio(_pos, false)
 	vikingos_derrotados += 1
 	vikingos_vivos      -= 1
+	sumar_puntos(250)
 	_subir_dificultad()
 	get_tree().call_group("mascotas", "registrar_muerte_enemigo")
 	await get_tree().create_timer(1.2).timeout
@@ -582,13 +659,15 @@ func _mantener_lanceros() -> void:
 		_spawnear_un_lancero()
 		await get_tree().create_timer(0.5).timeout
 
-func _spawnear_un_lancero() -> void:
+func _spawnear_un_lancero(inicial: bool = false) -> void:
 	if not lancero_scene or not PlayerRegistry.any_player_alive() or jefe_activo: return
-	if lanceros_vivos >= max_lanceros_simultaneos: return
-	var nuevo = lancero_scene.instantiate()
+	if not inicial and lanceros_vivos >= max_lanceros_simultaneos: return
+	var veterano := SaveManager.es_combate_veterano()
+	var escena := LANCERO_VETERANO if veterano else lancero_scene
+	var nuevo = escena.instantiate()
 	nuevo.name = "Lancero_" + str(Time.get_ticks_msec()) + "_" + str(randi() % 1000)
 	add_child(nuevo, true)
-	nuevo.global_position = _pos_aleatoria_lejos_del_player()
+	nuevo.global_position = _pos_aleatoria_cerca_de_posicion(player.global_position, 190, 220) if inicial else _pos_aleatoria_lejos_del_player()
 	nuevo.add_to_group("enemigos")
 	lanceros_vivos += 1
 	_aplicar_stats_lancero(nuevo)
@@ -639,6 +718,7 @@ func _on_arquero_murio(_pos) -> void:
 	_soltar_equipo_aleatorio(_pos, false)
 	arqueros_vivos    -= 1
 	arqueros_derrotados += 1
+	sumar_puntos(150)
 	_subir_dificultad()
 	get_tree().call_group("mascotas", "registrar_muerte_enemigo")
 
@@ -646,6 +726,7 @@ func _on_lancero_murio(_pos) -> void:
 	_soltar_equipo_aleatorio(_pos, false)
 	lanceros_vivos    -= 1
 	lanceros_derrotados += 1
+	sumar_puntos(200)
 	_subir_dificultad()
 	get_tree().call_group("mascotas", "registrar_muerte_enemigo")
 	await get_tree().create_timer(1.0).timeout
@@ -691,19 +772,21 @@ func _subir_dificultad() -> void:
 	var muertes_totales = enemigos_derrotados + arqueros_derrotados + lanceros_derrotados + vikingos_derrotados
 
 	# Obtener umbrales adaptativos en base a la cantidad de jugadores en la partida
+	var modo_veterano := SaveManager.es_combate_veterano()
 	var umbral_50 = _get_umbral_adaptativo(50)
-	var umbral_70 = _get_umbral_adaptativo(70)
-	var umbral_15 = _get_umbral_adaptativo(15)
+	var umbral_lancero = _get_umbral_adaptativo(12 if modo_veterano else 50)
+	var umbral_70 = _get_umbral_adaptativo(20 if modo_veterano else 70)
+	var umbral_15 = _get_umbral_adaptativo(5 if modo_veterano else 15)
 
 	# Escalar multiplicador por cantidad de jugadores vivos
 	var alive_players_count = max(1, PlayerRegistry.get_alive_players().size())
-	
+
 	# Si estamos en el Mapa 2 ("Tierras Oscuras"), aplicar un multiplicador mucho más suave
 	var map_multiplier = 1.0
 	var is_mapa_2 = get_tree().get_nodes_in_group("zona_spawn_activa").size() > 0
 	if is_mapa_2:
 		map_multiplier = 1.15 # Nerfeado de 1.2 a 1.15 para que sea más justo y equilibrado
-		
+
 	# Factor de tiempo de supervivencia (cada 120 segundos aumenta estadísticas, antes 90s)
 	var tiempo_factor = floor(tiempo_partida / 120.0)
 
@@ -711,7 +794,7 @@ func _subir_dificultad() -> void:
 	var diff_idx = SaveManager.dificultad_juego
 	var dmg_mod = 0
 	var vida_mod = 1.0
-	
+
 	if diff_idx == 0: # Facil
 		dmg_mod = -1
 		vida_mod = 0.7
@@ -722,18 +805,18 @@ func _subir_dificultad() -> void:
 	# Recalculo de estadísticas de dificultad más progresivo y balanceado
 	fuerza_actual    = max(1, int(((1 + floor(muertes_totales / 20.0) + (tiempo_factor * 0.4)) * map_multiplier) + dmg_mod))
 	vida_actual      = max(2, int(((3 + floor(muertes_totales / 12.0) + (tiempo_factor * 1.0)) * map_multiplier) * vida_mod))
-	
+
 	# Límites máximos (Caps) para evitar que los enemigos hagan one-shot al jugador
 	var max_fuerza = 4 if is_mapa_2 else 3
 	var max_vida = 11 if is_mapa_2 else 8
-	
+
 	if diff_idx == 0:
 		max_fuerza = max(1, max_fuerza - 1)
 		max_vida = int(max_vida * 0.7)
 	elif diff_idx == 2:
 		max_fuerza += 1
 		max_vida = int(max_vida * 1.4)
-		
+
 	fuerza_actual = min(fuerza_actual, max_fuerza)
 	vida_actual = min(vida_actual, max_vida)
 
@@ -754,7 +837,7 @@ func _subir_dificultad() -> void:
 		var reduccion = 0.4 - clampf(float(muertes_totales - umbral_50) / 200.0, 0.0, 0.35)
 		cap_base_caballero = max(1, int(cap_base_caballero * reduccion))
 	max_caballeros_simultaneos = min(5 + alive_players_count, cap_base_caballero)
-	
+
 	if diff_idx == 0:
 		max_caballeros_simultaneos = max(1, max_caballeros_simultaneos - 1)
 	elif diff_idx == 2:
@@ -771,8 +854,8 @@ func _subir_dificultad() -> void:
 		max_arqueros_simultaneos = 0
 
 	# ── Lanceros ─────────────────────────────────────────────────
-	if muertes_totales >= umbral_50:
-		max_lanceros_simultaneos = min(2 + alive_players_count, (1 + int(floor((muertes_totales - umbral_50) / 15.0))) * alive_players_count)
+	if muertes_totales >= umbral_lancero:
+		max_lanceros_simultaneos = min(2 + alive_players_count, (1 + int(floor((muertes_totales - umbral_lancero) / 15.0))) * alive_players_count)
 	else:
 		max_lanceros_simultaneos = 0
 
@@ -787,11 +870,15 @@ func _subir_dificultad() -> void:
 	_mantener_vikingos.call_deferred()
 
 	if muertes_totales >= umbral_15 and is_instance_valid(timer_arqueros):
-		if muertes_totales >= umbral_50:
+		if modo_veterano:
+			tiempo_entre_arqueros = max(4.8, 8.5 - floor((muertes_totales - umbral_15) / 6.0))
+		elif muertes_totales >= umbral_50:
 			tiempo_entre_arqueros = max(6.0, 14.0 - floor((muertes_totales - umbral_50) / 8.0))
 		else:
 			tiempo_entre_arqueros = max(6.0, 10.0 - floor((muertes_totales - umbral_15) / 5.0))
 		timer_arqueros.wait_time = tiempo_entre_arqueros
+		if modo_veterano and arqueros_vivos == 0 and timer_arqueros.time_left > tiempo_entre_arqueros:
+			timer_arqueros.start(1.5)
 
 	if is_instance_valid(label_contador_muertes):
 		label_contador_muertes.text = "Enemigos Derrotados: %d\nNivel de Dificultad: %d" % [muertes_totales, oleada_actual]
@@ -839,6 +926,7 @@ func _spawnear_guardian() -> void:
 
 func _on_guardian_murio(_posicion: Vector2) -> void:
 	print("[JEFE] Guardián de las Sombras derrotado")
+	sumar_puntos(1200)
 	for i in range(2):
 		_spawnear_pocion()
 	jefe_activo = false
@@ -898,6 +986,7 @@ func _on_jefe_boss_rush_murio(_pos) -> void:
 	_soltar_equipo_aleatorio(_pos, true)
 	enemigos_derrotados += 1
 	jefe_activo = false
+	sumar_puntos(1000)
 	_subir_dificultad()
 	get_tree().call_group("mascotas", "registrar_muerte_enemigo")
 	await get_tree().create_timer(3.0).timeout
@@ -938,7 +1027,7 @@ func _spawnear_pocion() -> void:
 	nueva_pocion.add_to_group("pociones")
 	if "cantidad_curacion" in nueva_pocion:
 		nueva_pocion.cantidad_curacion = 2
-		
+
 	var spawn_pos = _pos_aleatoria()
 	# NUEVO: solo usar el RPC si la poción realmente tiene rpc_set_position
 	# (así la poción de velocidad no truena en multijugador si aún no lo tiene)
@@ -963,14 +1052,14 @@ func _pos_aleatoria_cerca_de_posicion(target_pos: Vector2, radio_min: float = 80
 		var angulo = randf() * TAU
 		var dist = randf_range(radio_min, radio_max)
 		var pos = target_pos + Vector2(cos(angulo), sin(angulo)) * dist
-		
+
 		# Validar límites
 		if lims:
 			if pos.x >= lims["izq"] and pos.x <= lims["der"] and pos.y >= lims["arr"] and pos.y <= lims["aba"]:
 				return pos
 		else:
 			return pos
-			
+
 	return target_pos + Vector2.RIGHT * radio_min
 
 func _spawnear_curandero(peer_id: int = 1) -> void:
@@ -989,7 +1078,7 @@ func _do_spawnear_curandero(peer_id: int) -> void:
 	nuevo.name = "Curandero_" + str(Time.get_ticks_msec()) + "_" + str(randi() % 1000)
 	nuevo.add_to_group("curanderos")
 	add_child(nuevo, true)
-	
+
 	# Intentar spawnear cerca del jugador específico que subió de nivel
 	var spawn_pos = _pos_aleatoria_lejos_del_player()
 	var player_node = PlayerRegistry.get_player(peer_id)
@@ -1011,10 +1100,10 @@ func _obtener_gatas_vivas() -> Array:
 
 func _spawnear_gata() -> void:
 	if not gata_scene or not PlayerRegistry.any_player_alive(): return
-	
+
 	var num_jugadores = NetworkManager.get_player_count()
 	var gatas_vivas = _obtener_gatas_vivas().size()
-	
+
 	if gatas_vivas < num_jugadores:
 		var nueva_gata = gata_scene.instantiate()
 		nueva_gata.name = "Gata_" + str(Time.get_ticks_msec()) + "_" + str(randi() % 1000)
@@ -1070,7 +1159,10 @@ func _cambiar_mapa(config: Dictionary) -> void:
 		add_child(jefe, true)
 		jefe.global_position = _pos_aleatoria_lejos_del_player()
 		if jefe.has_signal("murio"):
-			jefe.murio.connect(func(_pos_jefe): _cargar_siguiente_escena_real.call_deferred(config))
+			jefe.murio.connect(func(_pos_jefe):
+				sumar_puntos(1500)
+				_cargar_siguiente_escena_real.call_deferred(config)
+			)
 		print("[JEFE] ¡El Lord Caballero de la Sombra ha aparecido!")
 
 func _spawnear_jefe_dragon() -> void:
@@ -1086,7 +1178,7 @@ func _spawnear_jefe_dragon() -> void:
 	flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	canvas.add_child(flash)
-	
+
 	var tween = create_tween()
 	tween.tween_property(flash, "color:a", 0.7, 0.12)
 	tween.tween_property(flash, "color:a", 0.0, 0.30)
@@ -1119,16 +1211,17 @@ func _spawnear_jefe_dragon() -> void:
 func _on_dragon_murio(_posicion) -> void:
 	_soltar_equipo_aleatorio(_posicion, true)
 	print("[DRAGON] ¡El Dragón ha sido derrotado!")
-	
+	sumar_puntos(2500)
+
 	if NetworkManager.is_multiplayer_active() and NetworkManager.is_server():
 		rpc_mostrar_banner_victoria.rpc()
 	else:
 		_mostrar_banner_victoria()
-	
+
 	# Spawnear recompensa (pociones)
 	for i in range(3):
 		_spawnear_pocion()
-		
+
 	# Permitir que el juego siga
 	jefe_activo = false
 	_mantener_caballeros()
@@ -1141,7 +1234,7 @@ func _mostrar_banner_victoria() -> void:
 	var canvas = CanvasLayer.new()
 	canvas.layer = 99
 	add_child(canvas)
-	
+
 	var label = Label.new()
 	label.text = "¡DRAGÓN DERROTADO!\nLa aventura continúa..."
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1152,16 +1245,16 @@ func _mostrar_banner_victoria() -> void:
 	label.add_theme_constant_override("outline_size", 8)
 	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	canvas.add_child(label)
-	
+
 	# Animación suave
 	label.scale = Vector2(0.5, 0.5)
 	label.pivot_offset = get_viewport_rect().size / 2.0
 	label.modulate.a = 0.0
-	
+
 	var tween = create_tween()
 	tween.tween_property(label, "scale", Vector2(1.0, 1.0), 1.0).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
 	tween.parallel().tween_property(label, "modulate:a", 1.0, 0.5)
-	
+
 	# Desvanecer después de 3 segundos
 	await get_tree().create_timer(3.0).timeout
 	var tween_fade = create_tween()
@@ -1170,7 +1263,7 @@ func _mostrar_banner_victoria() -> void:
 
 func _transicion_directa_mapa(config: Dictionary) -> void:
 	print("[TRANSICIÓN DIRECTA] Cambiando a: %s" % config["nombre"])
-	
+
 	# Efectos de transición (shake + bordes)
 	var shake_intensity = config.get("shake_intensity", 0.0)
 	var shake_duration  = config.get("shake_duration", 0.0)
@@ -1179,7 +1272,7 @@ func _transicion_directa_mapa(config: Dictionary) -> void:
 		_camera_shake(shake_intensity, shake_duration)
 	if border_color.a > 0.0:
 		_border_flash_effect(border_color)
-	
+
 	# Reemplazar el TileMapLayer actual
 	var tilemap_viejo = get_node_or_null("TileMapLayer")
 	if tilemap_viejo:
@@ -1189,21 +1282,21 @@ func _transicion_directa_mapa(config: Dictionary) -> void:
 	nuevo_mapa.name = "TileMapLayer"
 	add_child(nuevo_mapa)
 	move_child(nuevo_mapa, 0)
-	
+
 	# Sincronizar el cambio de mapa con todos los clientes
 	if NetworkManager.is_multiplayer_active() and NetworkManager.is_server():
 		rpc_cargar_mapa.rpc(indice_mapa_actual - 1)
-	
+
 	# Recalcular límites del nuevo mapa
 	await get_tree().create_timer(0.1).timeout
 	_calcular_limites()
-	
+
 	# Teletransportar jugadores a la nueva zona de spawn
 	_teletransportar_jugadores_a_zona_spawn()
 
 func _cargar_siguiente_escena_real(config: Dictionary) -> void:
 	print("[RECOMPENSA] Jefe derrotado. Pasando a: %s" % config["nombre"])
-	
+
 	# Efectos de transición de mapa (shake + bordes)
 	var shake_intensity = config.get("shake_intensity", 0.0)
 	var shake_duration  = config.get("shake_duration", 0.0)
@@ -1212,7 +1305,7 @@ func _cargar_siguiente_escena_real(config: Dictionary) -> void:
 		_camera_shake(shake_intensity, shake_duration)
 	if border_color.a > 0.0:
 		_border_flash_effect(border_color)
-	
+
 	var tilemap_viejo = get_node_or_null("TileMapLayer")
 	if tilemap_viejo:
 		tilemap_viejo.name = "TileMapLayer_Old"
@@ -1222,18 +1315,18 @@ func _cargar_siguiente_escena_real(config: Dictionary) -> void:
 	add_child(nuevo_mapa)
 	move_child(nuevo_mapa, 0)
 	jefe_activo = false
-	
+
 	# Sincronizar el cambio de mapa con todos los clientes
 	if NetworkManager.is_multiplayer_active() and NetworkManager.is_server():
 		rpc_cargar_mapa.rpc(indice_mapa_actual - 1)
-	
+
 	# Recalcular límites y paredes físicas del nuevo mapa
 	await get_tree().create_timer(0.1).timeout
 	_calcular_limites()
-	
+
 	# Teletransportar jugadores a la nueva zona de spawn
 	_teletransportar_jugadores_a_zona_spawn()
-	
+
 	await get_tree().create_timer(1.9).timeout
 	if PlayerRegistry.any_player_alive():
 		_mantener_caballeros()
@@ -1242,11 +1335,11 @@ func _teletransportar_jugadores_a_zona_spawn() -> void:
 	var shape_node = get_current_spawn_shape()
 	if not shape_node: return
 	var center = shape_node.global_position
-	
+
 	# Teletransportar local
 	if is_instance_valid(player):
 		player.global_position = center
-		
+
 	# Teletransportar remotos (sólo host lo hace y sincroniza)
 	if NetworkManager.is_multiplayer_active() and NetworkManager.is_server():
 		for pid in NetworkManager.players:
@@ -1276,7 +1369,7 @@ func rpc_cargar_mapa(map_index: int) -> void:
 		nuevo_mapa.name = "TileMapLayer"
 		add_child(nuevo_mapa)
 		move_child(nuevo_mapa, 0)
-		
+
 		await get_tree().create_timer(0.1).timeout
 		_calcular_limites()
 
@@ -1308,13 +1401,13 @@ func _border_flash_effect(color: Color) -> void:
 	var canvas = CanvasLayer.new()
 	canvas.layer = 98
 	add_child(canvas)
-	
+
 	var viewport_size = get_viewport_rect().size
 	var border_thickness = 6.0
-	
+
 	# Crear 4 ColorRects para los bordes (arriba, abajo, izquierda, derecha)
 	var borders: Array[ColorRect] = []
-	
+
 	# Borde superior
 	var top = ColorRect.new()
 	top.color = Color(color.r, color.g, color.b, 0.0)
@@ -1324,7 +1417,7 @@ func _border_flash_effect(color: Color) -> void:
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	canvas.add_child(top)
 	borders.append(top)
-	
+
 	# Borde inferior
 	var bottom = ColorRect.new()
 	bottom.color = Color(color.r, color.g, color.b, 0.0)
@@ -1335,7 +1428,7 @@ func _border_flash_effect(color: Color) -> void:
 	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	canvas.add_child(bottom)
 	borders.append(bottom)
-	
+
 	# Borde izquierdo
 	var left = ColorRect.new()
 	left.color = Color(color.r, color.g, color.b, 0.0)
@@ -1345,7 +1438,7 @@ func _border_flash_effect(color: Color) -> void:
 	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	canvas.add_child(left)
 	borders.append(left)
-	
+
 	# Borde derecho
 	var right = ColorRect.new()
 	right.color = Color(color.r, color.g, color.b, 0.0)
@@ -1356,15 +1449,15 @@ func _border_flash_effect(color: Color) -> void:
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	canvas.add_child(right)
 	borders.append(right)
-	
+
 	# Animar: fade in rápido → mantener → fade out
 	var tween = create_tween()
 	tween.set_parallel(true)
 	for border in borders:
 		tween.tween_property(border, "color:a", color.a, 0.15).set_trans(Tween.TRANS_SINE)
-	
+
 	await tween.finished
-	
+
 	# Pulso breve (2 parpadeos)
 	for _pulse in range(2):
 		var t_down = create_tween()
@@ -1377,7 +1470,7 @@ func _border_flash_effect(color: Color) -> void:
 		for border in borders:
 			t_up.tween_property(border, "color:a", color.a, 0.12)
 		await t_up.finished
-	
+
 	# Fade out final
 	var tween_out = create_tween()
 	tween_out.set_parallel(true)
